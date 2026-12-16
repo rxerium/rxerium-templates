@@ -14,11 +14,15 @@ on:
     # Run daily at 00:00 UTC
     - cron: '0 0 * * *'
 
+concurrency:
+  group: bot/readme-stats
+
 jobs:
   update-stats:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: write
     
     steps:
       - name: Checkout repository
@@ -44,10 +48,24 @@ jobs:
       - name: Update templates.json index
         run: python3 scripts/update_templates_json.py
 
-      - name: Commit and push changes
+      - name: Commit and merge via PR
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git config --local user.email "action@github.com"
-          git config --local user.name "GitHub Action"
+          git config user.name 'GitHub Action'
+          git config user.email 'action@github.com'
           git add README.md templates.json
-          git diff --staged --quiet || git commit -m "📊 Auto-update README stats and templates.json [skip ci]"
-          git push
+          if git diff --cached --quiet; then echo "No changes to commit."; exit 0; fi
+          git switch -C bot/readme-stats
+          git commit -m "📊 Auto-update README stats and templates.json [skip ci]"
+          git fetch origin main
+          git rebase --autostash origin/main
+          git push --force origin bot/readme-stats
+          if [ -z "$(gh pr list --head bot/readme-stats --base main --state open --json number --jq '.[].number')" ]; then
+            gh pr create --head bot/readme-stats --base main --title "📊 Auto-update README stats and templates.json [skip ci]" --body "Automated update."
+          fi
+          for attempt in 1 2 3 4 5; do
+            gh pr merge bot/readme-stats --rebase && exit 0
+            sleep 10
+          done
+          exit 1
